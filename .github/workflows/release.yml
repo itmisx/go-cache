@@ -1,0 +1,157 @@
+name: Release
+
+on:
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release-${{ github.ref }}
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  # A tag never becomes a release without passing the same checks as main.
+  ci:
+    uses: ./.github/workflows/ci.yml
+
+  release:
+    needs: ci
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          # The changelog walks back to the previous tag.
+          fetch-depth: 0
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version: stable
+
+      - name: Check the tag against the module path
+        run: |
+          tag="$GITHUB_REF_NAME"
+          if ! printf '%s' "$tag" | grep -Eq '^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-[0-9A-Za-z.-]+)?(\+[0-9A-Za-z.-]+)?$'; then
+            echo "::error::$tag is not a semantic version tag, expected something like v1.2.3"
+            exit 1
+          fi
+
+          module=$(go list -m)
+          major=${tag#v}
+          major=${major%%.*}
+
+          # From v2 on, a Go module path has to carry the major version, or
+          # go get keeps resolving to the v1 line and the release is invisible.
+          want=""
+          if [ "$major" -ge 2 ]; then
+            want="/v$major"
+          fi
+          have=""
+          if printf '%s' "$module" | grep -Eq '/v[0-9]+$'; then
+            have="/$(printf '%s' "$module" | sed -E 's#.*/(v[0-9]+)$#\1#')"
+          fi
+          if [ "$have" != "$want" ]; then
+            echo "::error::tag $tag needs the module path to end in '${want:-nothing}' but go.mod declares '$module'"
+            exit 1
+          fi
+
+          echo "tag=$tag" >> "$GITHUB_ENV"
+          echo "module=$module" >> "$GITHUB_ENV"
+
+      - name: Build the release notes
+        run: |
+          # The closest tag reachable from the parent of this one, so the range
+          # follows history rather than tag name ordering.
+          previous=$(git describe --tags --abbrev=0 "$tag^" 2>/dev/null || true)
+
+          # A hand written CHANGELOG.md section wins, because a generated list
+          # of commit subjects rarely explains a release on its own.
+          if [ -f CHANGELOG.md ]; then
+            awk -v tag="$tag" '
+              /^## / {
+                if (found) { exit }
+                heading = $0
+                sub(/^## +/, "", heading)
+                gsub(/[][]/, "", heading)
+                split(heading, parts, /[ \t]/)
+                if (parts[1] == tag) { found = 1 }
+                next
+              }
+              found { print }
+            ' CHANGELOG.md > body.md
+          else
+            : > body.md
+          fi
+
+          if [ -s body.md ] && [ -n "$(tr -d '[:space:]' < body.md)" ]; then
+            echo "using the CHANGELOG.md section for $tag"
+          else
+            echo "no CHANGELOG.md section for $tag, listing commits instead"
+            if [ -n "$previous" ]; then
+              range="$previous..$tag"
+            else
+              range="$tag"
+            fi
+            echo "commit range: $range"
+            {
+              echo '## 变更'
+              echo
+              git log --no-merges --pretty=format:'- %s (%h)' "$range"
+              echo
+            } > body.md
+          fi
+
+          {
+            # Drop the blank lines a CHANGELOG section starts with.
+            sed '/./,$!d' body.md
+            echo
+            if [ -n "$previous" ]; then
+              echo "**完整对比**: https://github.com/$GITHUB_REPOSITORY/compare/$previous...$tag"
+              echo
+            fi
+            echo '## 安装'
+            echo
+            echo '```bash'
+            echo "go get $module@$tag"
+            echo '```'
+          } > release-notes.md
+
+          cat release-notes.md
+
+      - name: Publish the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          # A tag carrying a pre-release suffix must not become the latest
+          # release that go get picks up.
+          args=(--title "$tag" --notes-file release-notes.md)
+          case "$tag" in
+            *-*) args+=(--prerelease) ;;
+          esac
+
+          # Re-running the workflow has to update the release, not fail on it.
+          if gh release view "$tag" >/dev/null 2>&1; then
+            gh release edit "$tag" "${args[@]}"
+          else
+            gh release create "$tag" --verify-tag "${args[@]}"
+          fi
+
+      # Asking the proxy for the version makes go get work right away and gets
+      # the docs built, instead of waiting for the first person to fetch it.
+      - name: Warm the module proxy
+        continue-on-error: true
+        run: |
+          cd "$(mktemp -d)"
+          go mod init proxywarm >/dev/null
+          for attempt in 1 2 3 4 5; do
+            if GOPROXY=https://proxy.golang.org GOFLAGS=-mod=mod go list -m "$module@$tag"; then
+              exit 0
+            fi
+            echo "attempt $attempt failed, the proxy may not have the tag yet"
+            sleep 15
+          done
+          echo "::warning::the module proxy did not serve $module@$tag yet"

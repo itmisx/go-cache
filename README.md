@@ -1,5 +1,9 @@
 # go-cache
 
+[![CI](https://github.com/itmisx/go-cache/actions/workflows/ci.yml/badge.svg)](https://github.com/itmisx/go-cache/actions/workflows/ci.yml)
+[![Go Reference](https://pkg.go.dev/badge/github.com/itmisx/go-cache.svg)](https://pkg.go.dev/github.com/itmisx/go-cache)
+[![Go Report Card](https://goreportcard.com/badge/github.com/itmisx/go-cache)](https://goreportcard.com/report/github.com/itmisx/go-cache)
+
 一个基于内存的 key/value 的 go 语言存储库，支持 string 和 hash, 类似redis
 
 #### 🚀 安装
@@ -20,16 +24,16 @@
 
 使用前请先了解这几条，它们决定了缓存的行为边界：
 
-| 行为 | 说明 |
-| --- | --- |
-| **过期精度** | 由时间轮驱动，槽位 1 秒。TTL 会被向上取整到整秒并额外加 1 秒，因此**不会提前过期，但可能最多多存活 1 秒**。TTL 小于 1 秒的键最多存活 2 秒 |
-| **写入清除 TTL** | `Set` / `HSet` / `HMSet` 会替换掉旧的 TTL 和过期回调。传入非正数的 expiration 等于「永不过期」，而不是「沿用旧的 TTL」 |
-| **类型隔离** | 普通值和 hash 互不相通。`Get` 读不到 hash，`HGet` / `HGetAll` / `HSet` 也操作不了普通值——即使存进去的值本身就是 `map[string]interface{}` |
-| **回调触发条件** | 只有「过期」才触发回调。`Del` / `HDel` 的显式删除不触发 |
-| **回调执行方式** | 在独立 goroutine 中执行，不持有缓存锁，所以回调里可以安全地再调用缓存。回调 panic 会被捕获并打日志，不会导致进程退出 |
-| **HGetAll 返回副本** | 返回的 map 是浅拷贝，调用方可以随意读写。map 里的 value 本身不拷贝 |
-| **值不拷贝** | 存入的值原样保存。存入可变对象时，调用方和缓存共享同一份数据 |
-| **无容量上限** | 没有 LRU/LFU 淘汰，没有设置 TTL 的键不会被回收 |
+| 行为                 | 说明                                                                                                                                      |
+| -------------------- | ----------------------------------------------------------------------------------------------------------------------------------------- |
+| **过期精度**         | 由时间轮驱动，槽位 1 秒。TTL 会被向上取整到整秒并额外加 1 秒，因此**不会提前过期，但可能最多多存活 1 秒**。TTL 小于 1 秒的键最多存活 2 秒 |
+| **写入清除 TTL**     | `Set` / `HSet` / `HMSet` 会替换掉旧的 TTL 和过期回调。传入非正数的 expiration 等于「永不过期」，而不是「沿用旧的 TTL」                    |
+| **类型隔离**         | 普通值和 hash 互不相通。`Get` 读不到 hash，`HGet` / `HGetAll` / `HSet` 也操作不了普通值——即使存进去的值本身就是 `map[string]interface{}`  |
+| **回调触发条件**     | 只有「过期」才触发回调。`Del` / `HDel` 的显式删除不触发                                                                                   |
+| **回调执行方式**     | 在独立 goroutine 中执行，不持有缓存锁，所以回调里可以安全地再调用缓存。回调 panic 会被捕获并打日志，不会导致进程退出                      |
+| **HGetAll 返回副本** | 返回的 map 是浅拷贝，调用方可以随意读写。map 里的 value 本身不拷贝                                                                        |
+| **值不拷贝**         | 存入的值原样保存。存入可变对象时，调用方和缓存共享同一份数据                                                                              |
+| **无容量上限**       | 没有 LRU/LFU 淘汰，没有设置 TTL 的键不会被回收                                                                                            |
 
 #### ✅ 开始使用
 

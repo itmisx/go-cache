@@ -4,26 +4,37 @@ on:
   push:
     branches: [main]
   pull_request:
+  # Release runs this workflow against the tag before publishing anything.
+  workflow_call:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  # Superseding a branch or pull request run is fine; a release run has to
+  # finish, because the release depends on its result.
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+defaults:
+  run:
+    shell: bash
 
 jobs:
-  test:
+  lint:
     runs-on: ubuntu-latest
-    strategy:
-      fail-fast: false
-      matrix:
-        go: [oldstable, stable]
     steps:
       - uses: actions/checkout@v4
 
       - uses: actions/setup-go@v5
         with:
-          go-version: ${{ matrix.go }}
+          go-version: stable
 
       - name: gofmt
         run: |
           unformatted=$(gofmt -l .)
           if [ -n "$unformatted" ]; then
-            echo "These files need gofmt:"
+            echo "::error::these files need gofmt:"
             echo "$unformatted"
             exit 1
           fi
@@ -31,10 +42,44 @@ jobs:
       - name: go vet
         run: go vet ./...
 
-      # The expiration tests wait on a one second time wheel, so they need a
-      # timeout well above the default for a loaded runner.
+      - name: staticcheck
+        run: go run honnef.co/go/tools/cmd/staticcheck@2025.1.1 ./...
+
+      - name: go.mod is tidy
+        run: |
+          go mod tidy
+          if ! git diff --quiet -- go.mod go.sum; then
+            echo "::error::go.mod or go.sum is not tidy, run go mod tidy"
+            git diff -- go.mod go.sum
+            exit 1
+          fi
+
+  test:
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # The floor is whatever go.mod declares, so the matrix does not drift
+          # when a new Go version ships.
+          - {os: ubuntu-latest, go: '1.24'}
+          - {os: ubuntu-latest, go: stable}
+          - {os: macos-latest, go: stable}
+          - {os: windows-latest, go: stable}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version: ${{ matrix.go }}
+
+      - name: go build
+        run: go build ./...
+
+      # Expiration is driven by a one second time wheel, so the suite spends
+      # most of its time waiting and needs a timeout well above the default.
       - name: go test
-        run: go test -race -timeout 300s -coverprofile=coverage.out ./...
+        run: go test -race -count=1 -timeout 300s -coverprofile=coverage.out ./...
 
       - name: coverage
         run: go tool cover -func=coverage.out | tail -1
