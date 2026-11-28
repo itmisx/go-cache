@@ -1,0 +1,14 @@
+# Test and coverage output
+*.out
+*.test
+coverage.*
+
+# Build output
+/bin/
+/dist/
+
+# Editor and OS cruft
+.idea/
+.vscode/
+*.swp
+.DS_Store
