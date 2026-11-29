@@ -42,8 +42,11 @@ jobs:
       - name: go vet
         run: go vet ./...
 
+      # Pinned so a release is not held up by a new check, but the pin has to
+      # keep up with go-version above: staticcheck cannot read the export data
+      # of a Go release it predates.
       - name: staticcheck
-        run: go run honnef.co/go/tools/cmd/staticcheck@2025.1.1 ./...
+        run: go run honnef.co/go/tools/cmd/staticcheck@2026.2.2 ./...
 
       - name: go.mod is tidy
         run: |
